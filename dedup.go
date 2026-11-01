@@ -32,23 +32,22 @@
 // % dedup -d -p dir1 dir2
 // % dedup -d -r -p dir1 dir2
 //
-// The hash used is the asehash from the Go runtime. It's fast and passes smhahser.
+// The hash used is hash/maphash, which is the Go runtime's hash. It's fast and passes smhasher.
+// The seed is random per process so hashes are not stable across runs.
 // The map of slices is not the most memory efficient representation and at some
 // point it probably makes sense to switch to a cuckoo hash table.
-//
 package main
 
 import (
 	"flag"
 	"fmt"
-	"hash"
+	"hash/maphash"
 	"log"
 	"os"
 	"regexp"
 	"sort"
 	"strings"
 
-	"leb.io/aeshash"
 	"leb.io/hrff"
 	"leb.io/siginfo"
 )
@@ -104,7 +103,10 @@ var dthreshold int64
 
 var hmap = make(map[uint64][]kfe, 100)
 var smap = make(map[int64][]kfe, 100)
-var hf hash.Hash64 = aeshash.NewAES(0)
+
+var seed = maphash.MakeSeed()
+var hf = newHash()
+
 var zeroHash = zhash() // the null hash (no bytes passed)
 var ignoreList = []string{".DS_Store", ".Spotlight-V100", ".fseventsd", ".git"}
 var ddre *regexp.Regexp
@@ -123,6 +125,13 @@ func fullName(path string, fi os.FileInfo) string {
 		p = path + "/" + fi.Name()
 	}
 	return p
+}
+
+// newHash returns a hash that uses the process wide seed.
+func newHash() *maphash.Hash {
+	var h maphash.Hash
+	h.SetSeed(seed)
+	return &h
 }
 
 func zhash() uint64 {
@@ -236,7 +245,7 @@ func readPartialHash(path string, fi os.FileInfo) (r uint64) {
 		}
 	}
 
-	r = aeshash.Hash(buf[0:lt], 0)
+	r = maphash.Bytes(seed, buf[0:lt])
 	//fmt.Printf("file=%q, hash=0x%016x\n", p, r)
 	return
 }
@@ -296,7 +305,7 @@ func descend(root int, path string, fis []os.FileInfo,
 	des = func(root int, path string, fis []os.FileInfo) (uint64, int64) {
 		var hash uint64
 		var size, sizes int64
-		var gh = aeshash.NewAES(0)
+		var gh = newHash()
 
 		level++
 	outer:
@@ -337,7 +346,7 @@ func descend(root int, path string, fis []os.FileInfo,
 				d.Close()
 				h, size := des(root, p, fis)
 				hash = h
-				gh.Write64(hash)
+				maphash.WriteComparable(gh, hash)
 				sizes += size
 				//fmt.Printf("descend: dir: path=%q, fi.Name()=%q, sizes=%d\n", path, fi.Name(), sizes)
 				stats.matchedDirs++
@@ -362,7 +371,7 @@ func descend(root int, path string, fis []os.FileInfo,
 					if hash == 0 {
 						continue
 					}
-					gh.Write64(hash)
+					maphash.WriteComparable(gh, hash)
 					sizes += fi.Size()
 					stats.matchedFiles++
 					//fmt.Printf("descend: file: path=%q, fi.Name()=%q, hash=%016x, size=%d, sizes=%d\n", path, fi.Name(), hash, size, sizes)
@@ -441,7 +450,7 @@ var indicies Indices
 
 func (idx Indices) Len() int { return len(idx) }
 
-//func (idx Indices) Less(i, j int) bool { return hmap[idx[i]][0].size > hmap[idx[j]][0].size }
+// func (idx Indices) Less(i, j int) bool { return hmap[idx[i]][0].size > hmap[idx[j]][0].size }
 func (idx Indices) Less(i, j int) bool {
 	if *rs {
 		return hmap[idx[i]][0].size < hmap[idx[j]][0].size
