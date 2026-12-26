@@ -1,4 +1,4 @@
-// Copyright © 2015-2018 Lawrence E. Bakst. All rights reserved.
+// Copyright © 2015-2026 Lawrence E. Bakst. All rights reserved.
 
 // dedup scans files or directories and calculates fingerprint hashes for them based on their contents.
 //
